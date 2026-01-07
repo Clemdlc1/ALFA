@@ -1,0 +1,204 @@
+# ============================================================
+# ALFA Trading Agent - Configuration v3
+# ============================================================
+# Prix OPEN pour entrees, effet de levier 30x, metriques detaillees
+# ============================================================
+
+# --- Environnement de Trading ---
+environment:
+  # Donnees
+  data_path: "data/processed/features_EURUSD_M15.h5"
+  feature_key: "features"
+  
+  # Fenetre d'observation
+  sequence_length: 60          # 60 candles M15 = 15h d'historique
+  
+  # Features a utiliser (ordre important pour le modele)
+  features:
+    - eurusd_frac_diff
+    - dxy_frac_diff
+    - xauusd_frac_diff
+    - ema_20_zscore
+    - ema_50_zscore
+    - bollinger_upper_zscore
+    - bollinger_lower_zscore
+    - atr_zscore
+    - garman_klass_zscore
+    - ao_zscore
+    - roc_zscore
+    - upper_wick_zscore
+    - lower_wick_zscore
+    - body_size_zscore
+    - hour_sin
+    - hour_cos
+    - day_sin
+    - day_cos
+  
+  # Actions
+  actions:
+    0: "SHORT"
+    1: "HOLD"
+    2: "LONG"
+  
+  # Couts de transaction (realistes pour EUR/USD ECN)
+  spread_pips: 0.0              # Spread serré EUR/USD
+  slippage_pips: 0.0            # Slippage minimal
+  pip_value: 0.0001             # Valeur d'un pip pour EUR/USD
+  
+  # Gestion du capital
+  initial_balance: 10000.0      # Capital initial ($)
+  position_size_pct: 0.05       # 5% du capital par trade
+  max_position: 2.0             # Max 2 lots
+  leverage: 1                  # Levier (reglementaire EU) - APPLIQUE AU PNL
+  
+  # Penalites (desactivees - cout de transaction suffit)
+  holding_penalty: 0.0          # Pas de penalite pour HOLD
+  transaction_penalty: 0.0      # Gere par spread/slippage
+  
+  # Episode
+  max_episode_steps: 2000       # ~2 semaines de trading M15
+
+# --- Reward Function ---
+reward:
+  type: "pnl_pips"              # Reward = PnL en pips avec levier
+  eta: 0.004                    # Taux d'adaptation DSR (si utilise)
+  warmup_steps: 200             # Periode d'initialisation
+  
+  # Scaling
+  reward_scaling: 1.0           # Pas de scaling (pips * levier deja significatif)
+  clip_reward: 200.0            # Clip large (avec levier 30x, mouvements amplifes)
+
+# --- Architecture Bi-LSTM + Attention ---
+model:
+  # Bi-LSTM
+  lstm:
+    hidden_size: 64             # Unites par direction (total = 128)
+    num_layers: 2               # Nombre de couches
+    dropout: 0.2                # Dropout entre couches (REDUIT)
+    bidirectional: true
+  
+  # Multi-Head Attention
+  attention:
+    num_heads: 4                # Nombre de tetes
+    dropout: 0.1                # Attention dropout
+  
+  # Regularisation (REDUITE)
+  regularization:
+    input_dropout: 0.2          # Dropout sur l'entree
+    recurrent_dropout: 0.1      # Dropout recurrent
+    l2_weight: 0.0001           # L2 sur les poids (REDUIT)
+  
+  # Couches de sortie (Actor-Critic)
+  actor:
+    hidden_dims: [128, 64]
+    activation: "relu"
+  
+  critic:
+    hidden_dims: [128, 64]
+    activation: "relu"
+
+# --- PPO Hyperparametres (OPTIMISES pour trading) ---
+ppo:
+  # Apprentissage
+  learning_rate: 0.0003         # Standard 3e-4
+  lr_schedule: "constant"       # Constant learning rate
+  min_lr: 0.00001               # LR minimum
+  
+  # Discount et GAE
+  gamma: 0.99                   # Discount standard
+  gae_lambda: 0.95              # GAE lambda
+  
+  # PPO Clipping
+  clip_range: 0.2               # Standard PPO
+  clip_range_vf: null           # Pas de clip sur value
+  
+  # Coefficients de loss
+  entropy_coef: 0.005            # Exploration moderee
+  value_coef: 0.5               # Poids de la value loss
+  
+  # Optimisation
+  n_epochs: 10                  # Epochs par update
+  batch_size: 64                # Batch size
+  n_steps: 2048                 # Steps par rollout
+  
+  # Gradient
+  max_grad_norm: 0.5            # Gradient clipping
+  
+  # Normalisation
+  normalize_advantage: true     # CRITIQUE pour stabilite
+  
+  # Target KL
+  target_kl: null               # Desactive
+
+# --- Training ---
+training:
+  # Duree
+  total_timesteps: 1000000      # 1M timesteps
+  
+  # Validation
+  eval_freq: 20000              # Evaluation tous les 20K steps
+  n_eval_episodes: 5            # Episodes par evaluation
+  
+  # Checkpoints
+  save_freq: 50000              # Sauvegarde tous les 50K steps
+  checkpoint_dir: "checkpoints"
+  keep_last_n: 5
+  
+  # Early Stopping
+  early_stopping:
+    enabled: true
+    patience: 10                # Patience en evaluations
+    min_delta: 0.01
+    metric: "sharpe_ratio"
+  
+  # Logging
+  log_interval: 1
+  verbose: 2
+  tensorboard_log: "logs/tensorboard"
+  
+  # Reproductibilite
+  seed: 42
+
+# --- Data Splits ---
+data_splits:
+  train:
+    start: "2011-01-01"
+    end: "2020-12-31"
+  
+  validation:
+    start: "2021-01-01"
+    end: "2023-12-31"
+  
+  test:
+    start: "2024-01-01"
+    end: "2025-12-31"
+
+# --- Walk-Forward Validation ---
+walk_forward:
+  enabled: false                # DESACTIVE pour l'instant
+  n_splits: 5
+  train_period_months: 36
+  test_period_months: 3
+  embargo_days: 5
+
+# --- Backtesting ---
+backtesting:
+  initial_capital: 10000.0
+  commission_pips: 0.8          # = spread
+  slippage_pips: 0.2
+  
+  metrics:
+    - sharpe_ratio
+    - sortino_ratio
+    - max_drawdown
+    - win_rate
+    - profit_factor
+    - calmar_ratio
+    - total_return
+    - num_trades
+
+# --- Device ---
+device:
+  use_cuda: true
+  cuda_device: 0
+  num_workers: 4
